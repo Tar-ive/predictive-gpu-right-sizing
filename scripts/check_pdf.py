@@ -34,8 +34,12 @@ def build():
     return r.returncode == 0, log
 
 
+MATH_RE = re.compile("[\U0001D400-\U0001D7FF\u2211\u220F\u222B]")  # math italic letters, big operators
+
+
 def overlaps(words, min_frac=0.3):
-    """Pairs of words whose boxes overlap by more than min_frac of the smaller box."""
+    """Pairs of words whose boxes overlap by more than min_frac of the smaller box. Pairs that are both math
+    (e.g. a summation sign and its subscript in a display equation) overlap by design and are skipped."""
     hits = []
     boxes = [(pymupdf.Rect(w[:4]), w[4]) for w in words if w[4].strip()]
     boxes.sort(key=lambda b: b[0].y0)
@@ -47,7 +51,7 @@ def overlaps(words, min_frac=0.3):
             if inter.is_empty:
                 continue
             small = min(a.get_area(), b.get_area()) or 1
-            if inter.get_area() / small > min_frac:
+            if inter.get_area() / small > min_frac and not (MATH_RE.search(ta) and MATH_RE.search(tb)):
                 hits.append((ta, tb))
     return hits
 
