@@ -1,6 +1,10 @@
 """Turn fetched ASI trace hours into FGD-simulator inputs: one folder per (cluster, ASW, hour, variant).
 
 usage: python build_snapshots.py <hours_dir> <hours.csv> <out_dir> [--asws-per-cluster 3] [--min-servers 8] [--seed 3392]
+                                 [--cpu-util DIR --only-variants origmcpu oraclemcpu]
+With --only-variants, only those variant folders are written, for the hours that have a CPU file, and the per-snapshot
+CPU totals go to snapshots_<first variant>.csv; trace_place.csv and snapshots.csv are left untouched. The ASW sample
+and pod order are the same as in the full build, so the new variants compare run for run with the old ones.
 
 Snapshot definition
   * Instant = start of hour h. A pod is in the snapshot if it appears in both hour h-1 and hour h (hourly rows include
@@ -19,6 +23,11 @@ Variants (pod requests)
           max(SM share, memory share) as in the MVF label, snapped up to the slice ladder. Pods without utilisation
           keep their request. Shows how much repacking could recover if sizing were perfect.
   oraclecpu  as oracle, plus CPU co-sizing.
+  origmcpu   original GPU; CPU sized from measured use (the joint study's CPU rule, applied to this hour's use):
+             use x 1.2 rounded up to 0.5 cores, floor of 0.5 cores and 1 core per GPU, kept if use >= 80% of request,
+             never above the request. HP online-inference GPU pods with a CPU reading; others keep their request.
+             Needs --cpu-util (fetch_cpu_util.py). Like oracle, it uses the hour's own average: a ceiling, not a policy.
+  oraclemcpu as oracle (GPU), with CPU sized from measured use as in origmcpu.
 
 The simulator caps CPU and GPU only; the server table has no memory capacity, so memory is set to a non-binding value.
 Each folder gets nodes.yaml + pods.yaml (simulator format) and the parent gets trace_place.csv: the trace's own placement
@@ -78,6 +87,15 @@ def dump(docs, path):
         yaml.safe_dump_all(docs, f, default_flow_style=False, sort_keys=False)
 
 
+def cpu_rule(req, util, gpus, ok, headroom=0.20, guard=0.80):
+    """Measured-use CPU request: use x (1 + headroom), up to 0.5 cores; floors 0.5 cores and 1 core per GPU;
+    pods at or above `guard` utilisation keep their request; never above the request. Rows not `ok` keep theirs."""
+    new = np.ceil(req * util * (1 + headroom) / 0.5 - 1e-9) * 0.5
+    new = np.maximum(new, np.maximum(0.5, np.nan_to_num(gpus)))
+    new = np.where(util >= guard, req, np.minimum(new, req))
+    return np.where(ok, new, req)
+
+
 def snapshot_pods(hours_dir, tag):
     pods = pd.read_parquet(f"{hours_dir}/pods_{tag}.parquet")
     prev = pd.read_parquet(f"{hours_dir}/prev_{tag}.parquet", columns=["pod_id"])
@@ -93,6 +111,8 @@ def main():
     ap.add_argument("--asws-per-cluster", type=int, default=3)
     ap.add_argument("--min-servers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=3392)
+    ap.add_argument("--cpu-util", default=None, help="dir of cpu_dDDDhHH.parquet from fetch_cpu_util.py")
+    ap.add_argument("--only-variants", nargs="+", default=None)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     rng = np.random.default_rng(a.seed)
@@ -117,9 +137,20 @@ def main():
         pick[cl] = sorted(rng.choice(g.asw_id.values, size=k, replace=False).tolist())
     json.dump(pick, open(f"{a.out}/asw_sample.json", "w"), indent=1)
 
+    variants = (("orig", "gpu_request", "cpu_request_cores"), ("a1", "g_a1", "cpu_request_cores"),
+                ("a1cpu", "g_a1", "c_a1"), ("oracle", "g_or", "cpu_request_cores"), ("oraclecpu", "g_or", "c_or"),
+                ("origmcpu", "gpu_request", "c_m_orig"), ("oraclemcpu", "g_or", "c_m_or"))
+    want = set(a.only_variants or ["orig", "a1", "a1cpu", "oracle", "oraclecpu"])
+    has_cpu = lambda t: a.cpu_util and os.path.exists(f"{a.cpu_util}/cpu_{t}.parquet")  # noqa: E731
+    if a.only_variants:
+        tags = [t for t in tags if has_cpu(t)]
     trace_rows, meta_rows = [], []
     for tag in tags:
         srv = pd.read_parquet(f"{a.hours_dir}/srv_{tag}.parquet")
+        util = {}
+        if has_cpu(tag):
+            cu = pd.read_parquet(f"{a.cpu_util}/cpu_{tag}.parquet", columns=["pod_id", "avg_cpu_request_util"])
+            util = cu.dropna().drop_duplicates("pod_id", keep="last").set_index("pod_id").avg_cpu_request_util
         pods = snapshot_pods(a.hours_dir, tag)
         for cl, asws in pick.items():
             for asw in asws:
@@ -145,6 +176,14 @@ def main():
                 P["oracle_ok"] = ok
                 P["g_or"] = P.gpu_request * P.o_frac
                 P["c_or"] = np.where(P.o_frac < 1, P.cpu_request_cores * P.o_frac, P.cpu_request_cores)
+                # measured-use CPU (joint study's rule on this hour's use); map keeps P's rows and order unchanged
+                u = P.pod_id.map(util).astype(float) if len(util) else pd.Series(np.nan, index=P.index)
+                m_ok = ((P.gpu_request > 0) & (P.job_type_public == "online_inference") & np.isfinite(u)
+                        & (P.cpu_request_cores > 0)).values
+                P["cpu_util"] = u.values
+                P["m_ok"] = m_ok
+                P["c_m_orig"] = cpu_rule(P.cpu_request_cores.values, u.values, P.gpu_request.values, m_ok)
+                P["c_m_or"] = cpu_rule(P.cpu_request_cores.values, u.values, P.g_or.values, m_ok)
                 P = P.sample(frac=1.0, random_state=a.seed)   # order is reshuffled per run by the simulator seed anyway
 
                 # Trace's own placement, original requests, two scopes. Only HP pods hold guaranteed resources:
@@ -168,9 +207,9 @@ def main():
                 snap = f"{cl[:8]}_{asw[:8]}_{tag}"
                 nodes = [node_doc(f"{i:04d}-{r.server_id[:12]}", r.gpu_count, r.cpu_capacity_cores, r.gpu_spec_public)
                          for i, r in enumerate(S.itertuples())]
-                for var, gcol, ccol in (("orig", "gpu_request", "cpu_request_cores"), ("a1", "g_a1", "cpu_request_cores"),
-                                        ("a1cpu", "g_a1", "c_a1"), ("oracle", "g_or", "cpu_request_cores"),
-                                        ("oraclecpu", "g_or", "c_or")):
+                for var, gcol, ccol in variants:
+                    if var not in want:
+                        continue
                     d = f"{a.out}/{snap}/{var}"
                     os.makedirs(d, exist_ok=True)
                     dump(nodes, f"{d}/nodes.yaml")
@@ -185,12 +224,19 @@ def main():
                                       oracle_pods=int(P.oracle_ok.sum()), gpu_req_oracle=float(P.g_or.sum()),
                                       cpu_req_oraclecpu=float(P.c_or.sum()),
                                       servers_over_gpu_all=over_gpu, servers_over_cpu_all=over_cpu,
-                                      servers_over_gpu_hp=over_gpu_hp, servers_over_cpu_hp=over_cpu_hp))
+                                      servers_over_gpu_hp=over_gpu_hp, servers_over_cpu_hp=over_cpu_hp,
+                                      mcpu_pods=int(P.m_ok.sum()), cpu_req_origmcpu=float(P.c_m_orig.sum()),
+                                      cpu_req_oraclemcpu=float(P.c_m_or.sum()),
+                                      cpu_used_measured=float((P.cpu_request_cores * P.cpu_util)[P.m_ok].sum()),
+                                      cpu_req_measured_pods=float(P.cpu_request_cores[P.m_ok].sum())))
         print(tag, "done", flush=True)
 
-    pd.concat(trace_rows).to_csv(f"{a.out}/trace_place.csv", index=False)
     m = pd.DataFrame(meta_rows)
-    m.to_csv(f"{a.out}/snapshots.csv", index=False)
+    if a.only_variants:
+        m.to_csv(f"{a.out}/snapshots_{a.only_variants[0]}.csv", index=False)
+    else:
+        pd.concat(trace_rows).to_csv(f"{a.out}/trace_place.csv", index=False)
+        m.to_csv(f"{a.out}/snapshots.csv", index=False)
     print(m.describe().T[["mean", "min", "max"]].to_string())
 
 

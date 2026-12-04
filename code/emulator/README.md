@@ -35,6 +35,13 @@ uv run --with pandas --with pyyaml python code/emulator/run_snapshots.py $D/snap
 uv run --with pandas --with pyyaml python code/emulator/run_snapshots.py $D/snaps $SIM $D/stage2_policies.csv \
     --seeds 42 43 44 --variants orig oracle --tags $(cat code/emulator/results/stage2_tags.txt) --procs 14
 uv run --with pandas python code/emulator/analyze.py $D/stage1_fgd.csv $D/hours.csv code/emulator/results/stage1
+# stage 3: CPU sized from measured use (joint study's rule), 24 random hours, FGD, one seed
+uv run --with pandas --with pyarrow --with requests python code/emulator/fetch_cpu_util.py $D/cpu_util $D/hours.csv --reason random
+uv run --with pandas --with pyarrow --with pyyaml python code/emulator/build_snapshots.py $D/hours $D/hours.csv $D/snaps \
+    --cpu-util $D/cpu_util --only-variants origmcpu oraclemcpu
+uv run --with pandas --with pyyaml python code/emulator/run_snapshots.py $D/snaps $SIM $D/stage3_mcpu.csv --seeds 42 \
+    --policies FGD --variants orig oracle oraclecpu origmcpu oraclemcpu --tags <the 24 random tags in hours.csv>
+uv run --with pandas python code/emulator/analyze.py $D/stage3_mcpu.csv $D/hours.csv code/emulator/results/stage3
 uv run --with pytest --with pandas --with pyyaml --with pyarrow pytest code/emulator/tests -q
 ```
 
@@ -57,6 +64,9 @@ Stage 1 is 6,300 simulator runs and took 90 min on 14 cores.
   - `oracle`: a **ceiling**, not a policy. Each HP online-inference GPU pod gets this hour's average need, snapped up to
     the trace's 38-step slice ladder.
   - `*cpu`: also scales the pod's CPU by the same fraction.
+  - `*mcpu` (stage 3): CPU sized from the hour's measured use with the joint study's constants (use x 1.2, rounded up
+    to 0.5 cores, floors 0.5 cores and 1 core per GPU, kept at >= 80% utilisation, never above the request), for HP
+    online-inference GPU pods with a CPU reading. `origmcpu` keeps the GPU request, `oraclemcpu` uses the ceiling.
 - **Policies.** FGD, BestFit, DotProd, GpuPacking, GpuClustering and Random, using the flags from the authors'
   `generate_config_and_run.py`.
 - **Metric.** `whole_free_cpu8` sums, per node, min(whole free GPUs, free cores // 8). `fit_<g>G<c>C` counts how many jobs
@@ -131,6 +141,24 @@ Seeds barely matter: across the 3 seeds, pooled net usable varies by at most 0.1
    with 3 ASWs, so treat it as a hint only.
 4. The net metric charges unplaced demand one-for-one against leftover whole GPUs. That is a rough correction, so
    rankings within about 0.5 points should not be read as real differences.
+
+## Results: stage 3 (measured CPU, FGD, 720 random-hour snapshots, seed 42)
+
+`orig`, `oracle` and `oraclecpu` reuse the stage-1 runs (cached) and match them exactly.
+
+| Variant | Whole free GPUs | Usable (8 cores) | Gain (points, cluster CI) |
+|---|---|---|---|
+| orig | 23.15% | 21.99% | -- |
+| origmcpu | 23.21% | 23.11% | +1.12 (0.18–1.60) |
+| oracle | 38.87% | 31.45% | +9.46 (7.84–19.83) |
+| oraclecpu (proportional) | 40.61% | 40.31% | +18.32 (12.57–38.19) |
+| oraclemcpu (measured) | 40.71% | 40.48% | +18.49 (12.79–39.47) |
+
+The measured rule cuts placed HP pods' CPU requests by 32% (proportional: 24%); covered pods (75% of HP GPU pods) use
+11.6% of their CPU request. Both CPU rules leave about 99% of whole free GPUs with 8 free cores, so the GPU side sets
+the limit once CPU is sized. `scope_check.py` (results/scope_check.csv) recomputes the in-place ceiling for sparse vs
+fleet-wide shrinking: A1's slices on A1-covered pods free 1.24% of capacity and 28.4% of it forms whole GPUs (the
+phase2 replay's 1.2% and 29.5%); hourly need on all HP serving GPU pods frees 28.5% and 59.5% forms whole GPUs.
 
 ## Methodology audit (2026-11-13)
 

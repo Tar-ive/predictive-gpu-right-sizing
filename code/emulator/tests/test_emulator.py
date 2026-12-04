@@ -105,3 +105,15 @@ def test_sim_nodes_reads_16_devices():
     (n, whole, frac, cpu), = list(metrics.sim_nodes(df))
     assert (n, whole, cpu) == (16, 6, 48.0)       # devices 10-15 free: lost if only 8 columns were read
     assert frac == pytest.approx(0.3)
+
+
+def test_cpu_rule():
+    req = np.array([16.0, 16.0, 16.0, 4.0, 8.0, 2.0])
+    util = np.array([0.10, 0.85, 0.10, 0.01, np.nan, 0.50])
+    gpus = np.array([1.0, 1.0, 1.0, 2.0, 1.0, 0.25])
+    ok = np.array([True, True, False, True, False, True])
+    out = bs.cpu_rule(req, util, gpus, ok)
+    # 16 x 0.10 x 1.2 = 1.92 -> 2.0; guardrail keeps 16; not ok keeps 16; floor 1 core per GPU -> 2;
+    # no reading keeps 8; 2 x 0.5 x 1.2 = 1.2 -> 1.5 (above the 0.5 floor, below the request)
+    assert out.tolist() == [2.0, 16.0, 16.0, 2.0, 8.0, 1.5]
+    assert (out <= req).all()

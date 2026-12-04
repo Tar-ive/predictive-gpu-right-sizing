@@ -1,0 +1,8 @@
+kind,policy,variant,snaps,runs,whole_free_pct,usable_cpu8_pct,usable_cpu16_pct,residue_pct,failed_pods_per_run,failed_gpu_pct,net_usable_cpu8_pct,fit_8G64C_per_run
+random,FGD,oracle,720.0,720.0,38.867,31.45,25.134,2.467,0.003,0.003,31.448,14.639
+random,FGD,oraclecpu,720.0,720.0,40.607,40.308,33.196,0.724,0.003,0.003,40.306,19.643
+random,FGD,oraclemcpu,720.0,720.0,40.711,40.483,33.32,0.619,0.001,0.001,40.482,19.708
+random,FGD,orig,720.0,720.0,23.15,21.989,18.012,0.143,0.032,0.012,21.977,10.931
+random,FGD,origmcpu,720.0,720.0,23.215,23.111,19.105,0.071,0.008,0.005,23.106,11.679
+random,trace_all,orig,720.0,720.0,4.142,2.757,2.248,0.093,0.0,0.0,2.757,1.036
+random,trace_hp,orig,720.0,720.0,23.367,21.144,16.967,0.103,0.0,0.0,21.144,9.253

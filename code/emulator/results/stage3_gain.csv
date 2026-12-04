@@ -1,0 +1,9 @@
+kind,policy,variant,metric,gain_pts,ci_lo,ci_hi,asws,cl_ci_lo,cl_ci_hi,clusters
+random,FGD,oracle,whole_free_cpu8,9.461,7.462,13.216,30,7.839,19.832,10
+random,FGD,oracle,whole_free_cpu16,7.122,5.142,11.178,30,5.35,17.381,10
+random,FGD,oraclecpu,whole_free_cpu8,18.319,13.748,24.5,30,12.568,38.193,10
+random,FGD,oraclecpu,whole_free_cpu16,15.184,11.521,21.033,30,10.594,38.55,10
+random,FGD,oraclemcpu,whole_free_cpu8,18.494,13.876,24.755,30,12.791,39.466,10
+random,FGD,oraclemcpu,whole_free_cpu16,15.308,11.585,21.247,30,10.526,37.529,10
+random,FGD,origmcpu,whole_free_cpu8,1.122,0.407,1.928,30,0.184,1.595,10
+random,FGD,origmcpu,whole_free_cpu16,1.093,0.48,1.827,30,0.269,1.6,10

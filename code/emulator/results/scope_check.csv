@@ -1,0 +1,4 @@
+scenario,gpu_freed_pct_of_capacity,whole_gpus_completed_per_gpu_freed_pct
+A1 slices on A1-covered pods,1.24,28.4
+Hourly need on a random subset of the same size,1.71,15.7
+Hourly need on all HP online-inference GPU pods,28.47,59.5
