@@ -1,0 +1,24 @@
+# Credentials and local settings: never commit these
+.env
+*.env
+*.pem
+*.p8
+*.key
+secrets*
+credentials*
+snowflake_config*
+.snowsql/
+
+# Raw trace data is large and public: link to it instead of committing it
+*.zip
+*.parquet
+data/raw/
+
+# Python / notebooks
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+
+# OS files
+.DS_Store
+Thumbs.db
