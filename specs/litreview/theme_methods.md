@@ -1,6 +1,6 @@
 # Theme: Evaluation methodology for ML (and ML-for-systems) under distribution shift
 
-Annotated bibliography for "Reclaimable Is Not Reusable: Evaluating GPU Right-Sizing Under Cluster Shift".
+Annotated bibliography for "Making Reclaimed GPU Capacity Reusable: Joint CPU--GPU Right-Sizing Under Cluster Shift".
 Every claim below was taken from the page listed under "URL opened" (abstract page, proceedings page, or the paper PDF text). Venue metadata was checked on a proceedings page or Crossref where the arXiv page gave none. Nothing in this file is marked UNVERIFIED; the closest cases are flagged in-line (the pre-registration source is a workshop preface, and the DomainBed algorithm count differs between versions).
 
 Existing refs.bib keys reused: `gulrajani2021search`, `koh2021wilds`, `romano2019cqr`, `angelopoulos2021gentle`, `narayanan2020gavel`, `weng2023fgd` (the last two are already in refs.bib, so no new BibTeX is given for them).

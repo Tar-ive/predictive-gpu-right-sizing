@@ -2,7 +2,9 @@
 
 usage: python build_snapshots.py <hours_dir> <hours.csv> <out_dir> [--asws-per-cluster 3] [--min-servers 8] [--seed 3392]
                                  [--cpu-util DIR --only-variants origmcpu oraclemcpu]
-With --only-variants, only those variant folders are written, for the hours that have a CPU file, and the per-snapshot
+                                 [--joint-rule FILE --only-variants jgpu jcpu joint --tags d174h17 ...]
+With --only-variants, only those variant folders are written (for the measured-CPU variants, only hours that have a CPU
+file; --tags limits the hours further), and the per-snapshot
 CPU totals go to snapshots_<first variant>.csv; trace_place.csv and snapshots.csv are left untouched. The ASW sample
 and pod order are the same as in the full build, so the new variants compare run for run with the old ones.
 
@@ -28,6 +30,10 @@ Variants (pod requests)
              never above the request. HP online-inference GPU pods with a CPU reading; others keep their request.
              Needs --cpu-util (fetch_cpu_util.py). Like oracle, it uses the hour's own average: a ceiling, not a policy.
   oraclemcpu as oracle (GPU), with CPU sized from measured use as in origmcpu.
+  jgpu    DEPLOYABLE: the joint study's rule, built on days 158-170 (Snowflake export, --joint-rule), GPU only:
+          gpu_request_sim (the rule's GPU, values above 1 rounded up to whole GPUs, never above the request).
+  jcpu    the same rule, CPU only: cpu_request_new (history p99 x 1.2 / group p90 fallback / guardrail / coupling).
+  joint   both. Pods missing from the export keep their requests; nothing goes above the trace request.
 
 The simulator caps CPU and GPU only; the server table has no memory capacity, so memory is set to a non-binding value.
 Each folder gets nodes.yaml + pods.yaml (simulator format) and the parent gets trace_place.csv: the trace's own placement
@@ -96,6 +102,28 @@ def cpu_rule(req, util, gpus, ok, headroom=0.20, guard=0.80):
     return np.where(ok, new, req)
 
 
+def load_joint_rule(path):
+    """Per-pod requests from the joint study's rule (Snowflake export, Parquet or CSV), indexed by pod_id."""
+    J = pd.read_parquet(path) if path.endswith(".parquet") else pd.read_csv(path)
+    J.columns = [c.lower() for c in J.columns]          # Snowflake exports upper-case names
+    missing = {"pod_id", "cpu_request_new", "gpu_request_sim"} - set(J.columns)
+    if missing:
+        raise SystemExit(f"{path} lacks columns {sorted(missing)}")
+    return J.drop_duplicates("pod_id", keep="last").set_index("pod_id")
+
+
+def joint_sizes(pod_id, gpu_req, cpu_req, J):
+    """(gpu, cpu, gpu_ok, cpu_ok) under the joint rule. Pods not in J, and GPU pods the rule would give no GPU, keep
+    their request; nothing goes above the trace request."""
+    gpu_req, cpu_req = np.asarray(gpu_req, float), np.asarray(cpu_req, float)
+    g = pd.Series(pod_id).map(J.gpu_request_sim).astype(float).values
+    c = pd.Series(pod_id).map(J.cpu_request_new).astype(float).values
+    g_ok = np.isfinite(g) & ((g > 0) | (gpu_req <= 0))
+    c_ok = np.isfinite(c) & (c > 0)
+    return (np.where(g_ok, np.minimum(g, gpu_req), gpu_req), np.where(c_ok, np.minimum(c, cpu_req), cpu_req),
+            g_ok, c_ok)
+
+
 def snapshot_pods(hours_dir, tag):
     pods = pd.read_parquet(f"{hours_dir}/pods_{tag}.parquet")
     prev = pd.read_parquet(f"{hours_dir}/prev_{tag}.parquet", columns=["pod_id"])
@@ -113,6 +141,9 @@ def main():
     ap.add_argument("--seed", type=int, default=3392)
     ap.add_argument("--cpu-util", default=None, help="dir of cpu_dDDDhHH.parquet from fetch_cpu_util.py")
     ap.add_argument("--only-variants", nargs="+", default=None)
+    ap.add_argument("--joint-rule", default=None, help="joint study's per-pod export (pod_id, cpu_request_new, "
+                                                       "gpu_request_sim)")
+    ap.add_argument("--tags", nargs="+", default=None, help="only these hours, e.g. d174h17")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     rng = np.random.default_rng(a.seed)
@@ -139,11 +170,17 @@ def main():
 
     variants = (("orig", "gpu_request", "cpu_request_cores"), ("a1", "g_a1", "cpu_request_cores"),
                 ("a1cpu", "g_a1", "c_a1"), ("oracle", "g_or", "cpu_request_cores"), ("oraclecpu", "g_or", "c_or"),
-                ("origmcpu", "gpu_request", "c_m_orig"), ("oraclemcpu", "g_or", "c_m_or"))
+                ("origmcpu", "gpu_request", "c_m_orig"), ("oraclemcpu", "g_or", "c_m_or"),
+                ("jgpu", "g_j", "cpu_request_cores"), ("jcpu", "gpu_request", "c_j"), ("joint", "g_j", "c_j"))
     want = set(a.only_variants or ["orig", "a1", "a1cpu", "oracle", "oraclecpu"])
     has_cpu = lambda t: a.cpu_util and os.path.exists(f"{a.cpu_util}/cpu_{t}.parquet")  # noqa: E731
-    if a.only_variants:
+    if want & {"origmcpu", "oraclemcpu"}:
         tags = [t for t in tags if has_cpu(t)]
+    if a.tags:
+        tags = [t for t in tags if t in set(a.tags)]
+    J = load_joint_rule(a.joint_rule) if a.joint_rule else None
+    if want & {"jgpu", "jcpu", "joint"} and J is None:
+        raise SystemExit("jgpu/jcpu/joint need --joint-rule")
     trace_rows, meta_rows = [], []
     for tag in tags:
         srv = pd.read_parquet(f"{a.hours_dir}/srv_{tag}.parquet")
@@ -184,6 +221,18 @@ def main():
                 P["m_ok"] = m_ok
                 P["c_m_orig"] = cpu_rule(P.cpu_request_cores.values, u.values, P.gpu_request.values, m_ok)
                 P["c_m_or"] = cpu_rule(P.cpu_request_cores.values, u.values, P.g_or.values, m_ok)
+                # joint study's deployable rule (per-pod export); pods not in it keep their requests
+                if J is not None:
+                    g_j, c_j, jg_ok, jc_ok = joint_sizes(P.pod_id.values, P.gpu_request.values,
+                                                         P.cpu_request_cores.values, J)
+                    j_orig = P.pod_id.map(J.cpu_request_orig).astype(float).values if "cpu_request_orig" in J else \
+                        np.full(len(P), np.nan)
+                else:
+                    g_j, c_j = P.gpu_request.values, P.cpu_request_cores.values
+                    jg_ok = jc_ok = np.zeros(len(P), bool)
+                    j_orig = np.full(len(P), np.nan)
+                P["g_j"], P["c_j"], P["jg_ok"], P["jc_ok"] = g_j, c_j, jg_ok, jc_ok
+                P["j_cpu_mismatch"] = np.isfinite(j_orig) & (np.abs(j_orig - P.cpu_request_cores.values) > 1e-6)
                 P = P.sample(frac=1.0, random_state=a.seed)   # order is reshuffled per run by the simulator seed anyway
 
                 # Trace's own placement, original requests, two scopes. Only HP pods hold guaranteed resources:
@@ -228,7 +277,10 @@ def main():
                                       mcpu_pods=int(P.m_ok.sum()), cpu_req_origmcpu=float(P.c_m_orig.sum()),
                                       cpu_req_oraclemcpu=float(P.c_m_or.sum()),
                                       cpu_used_measured=float((P.cpu_request_cores * P.cpu_util)[P.m_ok].sum()),
-                                      cpu_req_measured_pods=float(P.cpu_request_cores[P.m_ok].sum())))
+                                      cpu_req_measured_pods=float(P.cpu_request_cores[P.m_ok].sum()),
+                                      j_gpu_pods=int(P.jg_ok.sum()), j_cpu_pods=int(P.jc_ok.sum()),
+                                      j_cpu_orig_mismatch=int(P.j_cpu_mismatch.sum()),
+                                      gpu_req_jgpu=float(P.g_j.sum()), cpu_req_jcpu=float(P.c_j.sum())))
         print(tag, "done", flush=True)
 
     m = pd.DataFrame(meta_rows)

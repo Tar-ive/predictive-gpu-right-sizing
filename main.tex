@@ -36,7 +36,7 @@
 \captionsetup{font=small,labelfont=bf}
 \setlist{itemsep=2pt,topsep=3pt}
 
-\title{\textbf{Reclaimable Is Not Reusable:\\Evaluating GPU Right-Sizing Under Cluster Shift}}
+\title{\textbf{Making Reclaimed GPU Capacity Reusable:\\Joint CPU--GPU Right-Sizing Under Cluster Shift}}
 \author{Saksham Adhikari\thanks{Corresponding author: \href{mailto:pqo14@txstate.edu}{\texttt{pqo14@txstate.edu}}} \and Sudip Bhandari\\[4pt]
 \normalsize Advisor: Dr.\ Fred Zhao \textbullet{} Texas State University}
 \date{\normalsize \today}
@@ -46,7 +46,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent Online-inference GPU fleets are routinely over-reserved, and predicting the smallest safe GPU slice for each pod promises large savings. We show that this promise breaks in two places, and that sizing CPU together with GPU repairs the second. Using a six-month production trace from Alibaba (294{,}465 pods, ten held-out clusters), we treat the safety margin as part of the method, label oracle results as such, and report seen-cluster and unseen-cluster performance together. Under these conditions, a gradient-boosted model fails to beat a per-workload history rule: it is more accurate in only 4 of 10 unseen clusters ($p = 0.81$), and the margin rule moves savings about five times more than the choice of model. We then extend evaluation beyond prediction, to hourly safety, recovery and reuse. At a 5\% risk budget, 21\% of reserved GPU-hours are reclaimable with oracle margins and 11\% with deployable ones, and a six-hour fallback removes 81\% of short pod-hours while keeping 95\% of the savings. But freed GPU is rarely usable: only 4--10\% of freed GPU-hours become whole GPUs with enough CPU beside them for a new pod. CPU is the binding constraint. Across 1.78 million serving pods, 54--89\% of requested CPU sits unused at p95, and a history rule that sizes CPU and GPU together cuts CPU requests by 63\% and GPU requests by 30\%, with use exceeding the new request in 0.99\% of pod-hours. It makes 3.7 times as much freed GPU capacity usable as GPU-only sizing (37.9\% vs.\ 10.3\%), closing 48--65\% of the gap to a ceiling where CPU never blocks, and it beats GPU-only sizing in every sensitivity run and on every test day. In a scheduler simulator, sizing pods to their hourly need frees 8--10 points of usable GPUs under each of five placement policies, and under FGD, 18.5 points when CPU is also sized from measured use, while the choice among those policies changes the result by under a point. Right-sizing is limited by CPU, not by GPU prediction or placement policy.
+\noindent Online-inference GPU fleets are routinely over-reserved, and predicting the smallest safe GPU slice for each pod promises large savings. We show that much of that capacity can be made reusable, but only if CPU is sized together with GPU. Using a six-month production trace from Alibaba (294{,}465 pods, ten held-out clusters), we treat the safety margin as part of the method, label oracle results as such, and report seen-cluster and unseen-cluster performance together. Under these conditions, a gradient-boosted model fails to beat a per-workload history rule: it is more accurate in only 4 of 10 unseen clusters ($p = 0.81$), and the margin rule moves savings about five times more than the choice of model. We then extend evaluation beyond prediction, to hourly safety, recovery and reuse. At a 5\% risk budget, 21\% of reserved GPU-hours are reclaimable with oracle margins and 11\% with deployable ones, and a six-hour fallback removes 81\% of short pod-hours while keeping 95\% of the savings. Sizing GPU alone, however, makes only 4--10\% of freed GPU-hours usable as whole GPUs with enough CPU beside them for a new pod, because the CPU stays reserved. Across 1.78 million serving pods, 54--89\% of requested CPU sits unused at p95. A history rule that sizes CPU and GPU together cuts CPU requests by 63\% and GPU requests by 30\%, with use exceeding the new request in 0.99\% of pod-hours, and makes 3.7 times as much freed GPU capacity usable (37.9\% vs.\ 10.3\%), closing 48--65\% of the gap to a ceiling where CPU never blocks; it beats GPU-only sizing in every sensitivity run and on every test day. In a scheduler simulator on held-out days, the same rule raises usable whole GPUs from 20.0\% to 29.9\% of the fleet, 1.5 times GPU-only sizing and as much as sizing every pod's GPU to its actual need, while the choice among five placement policies changes the result by under a point. The lever for reusable savings is joint CPU and GPU sizing, not better GPU prediction or placement.
 \end{abstract}
 
 % ===========================================================================
@@ -65,7 +65,7 @@ The first question has a mature methodology in machine learning. \citet{gulrajan
   \item \textbf{Leak Check.} Build history features only from pods that finished before the current pod was admitted, and report how much a history-feature leak moves the result when this rule is relaxed.
   \item \textbf{Reuse Ladder.} Score the same policy at each rung: prediction loss, per-pod risk and reclaim, hourly shortfall, a recovery fallback, and whole GPUs a new job can use, first in place and then after repacking in a scheduler simulator.
 \end{itemize}
-Applied to ASI, R2R shows where right-sizing pays and what it takes. A per-workload history rule, deployable without training, matches a learned model on unseen clusters, and choosing the safety margin matters five times more than choosing the model. With a six-hour fallback, the rule keeps 95\% of its savings while removing 81\% of short pod-hours. R2R also locates the next lever, CPU, and we test it directly (\cref{sec:cpu}). Across 1.78M serving pods, a history rule that sizes CPU and GPU together returns 63\% of requested CPU with under 1\% violations and makes 3.7 times as much freed GPU capacity usable as GPU-only sizing; the trace's own scheduling waits are consistent with CPU blocking placement; and in a scheduler simulator, sizing CPU from measured use together with GPU raises usable whole GPUs by 18.5 points, far more than any change of placement policy. Code, configurations and summary results are released (\cref{app:repro}).
+Applied to ASI, R2R shows where right-sizing pays and what it takes. A per-workload history rule, deployable without training, matches a learned model on unseen clusters, and choosing the safety margin matters five times more than choosing the model. With a six-hour fallback, the rule keeps 95\% of its savings while removing 81\% of short pod-hours. R2R also shows that sizing GPU alone leaves most freed capacity unusable, and locates the fix, CPU, which we test directly (\cref{sec:cpu}). Across 1.78M serving pods, a history rule that sizes CPU and GPU together returns 63\% of requested CPU with under 1\% violations and makes 3.7 times as much freed GPU capacity usable as GPU-only sizing; the trace's own scheduling waits are consistent with CPU blocking placement; and in a scheduler simulator on held-out days, the same rule raises usable whole GPUs from 20.0\% to 29.9\% of the fleet, 1.5 times GPU-only sizing and far more than any change of placement policy. Code, configurations and summary results are released (\cref{app:repro}).
 
 % ===========================================================================
 \section{Background and Motivation}
@@ -210,7 +210,7 @@ The joint study widens the scope from the D1 test pods to every online-inference
 
 \paragraph{Replay.} Every test server-hour is replayed with pods on their actual servers under five scenarios: current requests (S0), GPU-only right-sizing (S1), CPU-only (S2), joint (S3), and a ceiling in which CPU never blocks (S4). A server's usable whole GPUs are the smaller of its free whole GPUs and its free CPU divided by $k$, the cores a new pod needs per GPU. The main setting uses $k = 12$, measured for arriving serving pods (12.5; \cref{sec:jointblock}). Each scenario's usable share is measured against its own state before right-sizing, so S1, S3 and S4 count only GPUs the rule frees. The main setting counts every pod row in full. Sensitivity runs vary $k$, headroom, how short-lived pods are counted, and whether free GPUs are pooled within a server or tracked per device. All settings are listed in \cref{app:joint}.
 
-\paragraph{Simulator variants with measured CPU.} To combine the rule with repacking, we add two variants to the simulator study on the 24 random hours (720 snapshots). Both size CPU from measured use with the joint rule's constants: use $\times 1.2$, rounded up to 0.5 cores, floors of 0.5 cores and 1 core per GPU, unchanged at 80\% utilization or more, and never above the request. One keeps original GPU requests (the analogue of S2), and the other uses the hourly-need ceiling for GPU (the analogue of S3). They apply to high-priority online-inference GPU pods with a CPU reading (93\%). Like the hourly-need ceiling, they use the snapshot hour's own average, so they are ceilings rather than policies.
+\paragraph{Simulator variants with measured CPU.} To combine the rule with repacking, we add two variants to the simulator study on the 24 random hours (720 snapshots). Both size CPU from measured use with the joint rule's constants: use $\times 1.2$, rounded up to 0.5 cores, floors of 0.5 cores and 1 core per GPU, unchanged at 80\% utilization or more, and never above the request. One keeps original GPU requests (the analogue of S2), and the other uses the hourly-need ceiling for GPU (the analogue of S3). They apply to high-priority online-inference GPU pods with a CPU reading (93\%). Like the hourly-need ceiling, they use the snapshot hour's own average, so they are ceilings rather than policies. We also replay the joint rule itself. The study exports each pod's new requests, with GPU totals above 1 rounded up to whole GPUs because the simulator shares only single GPUs, and we replay them on the 11 random hours that fall on test days (330 snapshots), with GPU alone, CPU alone, and both. The export covers 98\% of high-priority serving GPU pods in those hours; the rest keep their requests, as do 325 whole-GPU pods whose history shows no GPU use.
 
 % ===========================================================================
 \section{Results and Analysis}
@@ -378,7 +378,7 @@ Reclaimable, A1 + 6\,h fallback & 11.4\% & 114 \\
 \end{tabular}
 \end{table}
 
-\finding{Reclaimable is not reusable.} Only 3.8\% of freed GPU-hours are usable, against a threshold of 50\% set before running (\cref{tab:chain}). The hypothesis fails even when CPU is ignored (30\%). Without GPU sharing, usable capacity falls to 1.2\%.
+\finding{Sized alone, freed GPU is rarely usable.} Only 3.8\% of freed GPU-hours are usable, against a threshold of 50\% set before running (\cref{tab:chain}), so H12 is rejected. The hypothesis fails even when CPU is ignored (30\%). Without GPU sharing, usable capacity falls to 1.2\%. \Cref{sec:cpu} shows that sizing CPU with GPU raises the usable share to 37.9\%.
 
 \finding{Two limits act together.} The first is \emph{fractional residue}: a pod cut from 1.0 to 0.5 GPU frees half a GPU, and only about 30\% of freed slices add up to whole free GPUs on the same server. The second is \emph{insufficient CPU}, the condition FGD calls ``stranded''~\citep{weng2023fgd}: shrinking a pod releases GPU but not CPU. Clusters \texttt{da8d} and \texttt{4d6f} produced 39\% of freed GPU-hours but only about 6\% of the usable gain, because only 11--17\% of their free whole GPUs had enough CPU even before shrinking. This agrees with ASI's report that CPU shortage is a leading cause of unallocatable GPUs~\citep{li2026asi}.
 
@@ -545,50 +545,59 @@ The replay assumes that a new pod needs $k$ cores per GPU and that missing CPU k
 
 \finding{Joint sizing would often have made room earlier.} In every test hour some server in the cluster had room for each arriving pod, so waits are not caused by the cluster running out. On the server each pod eventually took, a free GPU in the hour before was blocked by CPU about half the time. Joint right-sizing would have made room there an hour earlier for 12.8\% of serving pods that waited over 30 minutes, against 3.8\% today (\cref{tab:jointeventual}). This ignores pods competing for the same space, so it is an upper bound.
 
-\subsection{Repacking with measured CPU (exploratory)}
+\subsection{Repacking with the joint rule}
 \label{sec:jointsim}
 
 \begin{table}[t]
 \centering\small
-\caption{FGD on the 720 random-hour snapshots (one seed), as a share of all GPUs. ``Usable'' means a whole free GPU with 8 free CPU cores. Gains are over original requests, with 95\% cluster-bootstrap intervals. Every row except the first sizes from the snapshot hour's own average use, so it is a ceiling rather than a policy.}
+\caption{FGD on the 330 snapshots from the 11 random hours on test days (one seed), as a share of all GPUs. ``Usable'' means a whole free GPU with 8 free CPU cores. Gains are over original requests, with 95\% cluster-bootstrap intervals. Deployable rules were built on days 158--170; ceilings use the snapshot hour's own average use. On all 720 random-hour snapshots the ceilings' gains are the same to within 0.1 points.}
 \label{tab:jointsim}
 \begin{tabular}{@{}lccc@{}}
 \toprule
 GPU and CPU sizing & Whole free GPUs & Usable & Gain in usable (points) \\
 \midrule
-Original requests & 23.2\% & 22.0\% & -- \\
-Original GPU, CPU from measured use & 23.2\% & 23.1\% & $+1.1$ (0.2--1.6) \\
-Hourly-need GPU & 38.9\% & 31.5\% & $+9.5$ (7.8--19.8) \\
-Hourly-need GPU, CPU scaled with GPU & 40.6\% & 40.3\% & $+18.3$ (12.6--38.2) \\
-Hourly-need GPU, CPU from measured use & 40.7\% & 40.5\% & $\mathbf{+18.5}$ (12.8--39.5) \\
+Original requests & 21.1\% & 20.0\% & -- \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Deployable rules}} \\
+A1, GPU only & 22.1\% & 20.9\% & $+0.9$ (0.1--1.9) \\
+A1, CPU scaled with GPU & 22.1\% & 21.0\% & $+1.0$ (0.1--2.2) \\
+Joint rule, CPU only & 21.2\% & 21.1\% & $+1.1$ (0.2--1.6) \\
+Joint rule, GPU only & 29.4\% & 26.4\% & $+6.4$ (5.3--13.1) \\
+Joint rule, CPU and GPU & 30.1\% & 29.9\% & $\mathbf{+9.9}$ (6.7--21.0) \\
+\addlinespace
+\multicolumn{4}{@{}l}{\emph{Ceilings}} \\
+Hourly-need GPU & 36.9\% & 29.4\% & $+9.4$ (8.1--19.6) \\
+Hourly-need GPU, CPU scaled with GPU & 38.7\% & 38.2\% & $+18.3$ (12.6--37.7) \\
+Hourly-need GPU, CPU from measured use & 38.8\% & 38.5\% & $+18.5$ (12.8--39.0) \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\finding{Measured CPU confirms the proportional estimate.} Sizing CPU from measured use with the joint rule's constants raises usable GPUs by 18.5 points over original requests, against 18.3 for proportional scaling (\cref{tab:jointsim}). The two rules differ in how much CPU they free but not in the outcome. The measured rule cuts placed pods' CPU requests by 32\%, against 24\% for proportional scaling, because the pods it covers use only 11.6\% of their requested CPU. Yet both leave nearly every whole free GPU with 8 free cores (99\%, against 81\% with GPU sizing alone), so once CPU is sized, GPU residue rather than CPU sets the limit, and the extra CPU the measured rule frees can serve CPU work but not more GPU jobs. The $+18.3$ points of \cref{sec:q6} is therefore close to the limit for this ceiling, not an artefact of the simple rule.
+\finding{A deployable joint rule makes half again as many GPUs usable.} Replayed on held-out test days, the joint rule raises usable whole GPUs from 20.0\% to 29.9\% of the fleet, a gain of 9.9 points (\cref{tab:jointsim}). That is 1.5 times the gain from sizing GPU alone with the same rule (6.4 points), and slightly more than the 9.4 points from sizing every pod's GPU to the hour's own need: sizing CPU with GPU recovers as much usable capacity as perfect GPU sizing alone. With CPU sized, 99\% of whole free GPUs are usable, against 90\% under GPU-only sizing. A1 adds under a point, because it changes only the pods with an A1 prediction. The rule reaches about half of the ceiling where both resources are sized from the hour's use (18.5 points). The gap is the cost of sizing from history with headroom rather than from the hour itself, and of rounding multi-GPU pods up to whole GPUs.
 
-\finding{CPU sizing alone helps a little.} With original GPU requests, sizing CPU from measured use adds 1.1 points by unblocking GPUs that were free but lacked CPU, the simulator's counterpart of the 144{,}000 GPU-hours that CPU-only sizing unblocks in place (\cref{tab:jointreplay}).
+\finding{Where CPU blocks most, only joint sizing helps.} In \texttt{da8d}, the cluster whose free GPUs most often lacked CPU in place (\cref{sec:q5}), GPU-only sizing slightly lowers usable capacity (19.1\% to 18.5\%), while joint sizing raises it to 41.3\%.
+
+\finding{Measured CPU confirms the proportional estimate.} At the ceiling, sizing CPU from measured use gives 18.5 points against 18.3 for proportional scaling. The measured rule cuts placed pods' CPU requests by 32\%, against 24\% for proportional scaling, because the pods it covers use only 11.6\% of their requested CPU, but both leave nearly every whole free GPU with 8 free cores, so the extra CPU can serve CPU work but not more GPU jobs. CPU sizing alone, whether from the rule or from measured use, adds about 1 point by unblocking GPUs that were free but lacked CPU, the simulator's counterpart of the 144{,}000 GPU-hours that CPU-only sizing unblocks in place (\cref{tab:jointreplay}).
 
 \finding{In the simulator, sized CPU stops binding; in place, it still binds.} After repacking, CPU sizing makes 99\% of whole free GPUs usable, while in place, joint sizing closes 48\% of the gap to the ceiling where CPU never blocks (\cref{sec:jointreuse}). Two differences can explain this, and we have not separated them: a scheduler that repacks can pair CPU freed on one server with GPU freed on another, and the simulator places only high-priority pods, which leaves more CPU free than the in-place replay, where every pod is an occupant.
-
 
 \subsection{Reconciling the three replays}
 \label{sec:reconcile}
 
 \begin{table}[t]
 \centering\small
-\caption{How the three replays define reuse. Their numbers answer different questions and should not be compared directly. The two that size CPU agree that doing so roughly doubles (simulator) to quadruples (in place) the usable gain.}
+\caption{How the three replays define reuse. Their numbers answer different questions and should not be compared directly. The two that size CPU agree that doing so multiplies the usable gain: 1.5 times with the joint rule and 2 times at the ceiling in the simulator, 3.7 times in place.}
 \label{tab:reconcile}
 \begin{tabularx}{\linewidth}{@{}P{2.3cm}LLL@{}}
 \toprule
 & In-place, A1 (\cref{sec:q5}) & Simulator (\cref{sec:q6,sec:jointsim}) & In-place, joint (\cref{sec:jointreuse}) \\
 \midrule
-Pods resized & Test pods with an A1 slice; 1.2\% of capacity freed & All HP online-inference GPU pods, to hourly need (ceiling) & All serving pods, by the joint rule; 7.39M GPU-hours freed \\
+Pods resized & Test pods with an A1 slice; 1.2\% of capacity freed & HP serving GPU pods, by the joint rule (test days) or to hourly need (ceiling) & All serving pods, by the joint rule; 7.39M GPU-hours freed \\
 Occupants & All pods, weighted by time present & HP pods only, repacked & All pods, every row counted \\
 CPU per new GPU & Cluster median of long-running pods: 8--48 cores & 8 cores & Measured from arrivals: 12 \\
 Metric & Usable share of freed GPU-hours & Usable GPUs as a share of all GPUs & Usable share of freed GPU-hours \\
-GPU-only & 3.8\% & $+9.5$ points & 10.3\% \\
-With CPU sized & -- & $+18.3$ points (proportional), $+18.5$ (measured) & 37.9\% \\
+GPU-only & 3.8\% & Rule $+6.4$ points; ceiling $+9.5$ & 10.3\% \\
+With CPU sized & -- & Rule $+9.9$ points; ceiling $+18.3$ (proportional), $+18.5$ (measured) & 37.9\% \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -685,7 +694,7 @@ Read together, the literature shows a consistent pattern and a consistent gap. G
 \section{Summary}
 \label{sec:conclusion}
 
-On clusters it has not seen, a learned right-sizing model fails to beat a per-workload history rule, and the safety margin moves savings about five times more than the model does. A fifth of reserved GPU-hours is over-reserved at a 5\% risk budget, and a six-hour fallback removes most of the remaining hourly risk. The decisive result is at the end of the Reuse Ladder: freed GPU is rarely usable, 3.8\% of freed GPU-hours when only predicted pods shrink and 10.3\% when every serving pod's GPU is right-sized, because the CPU beside it stays reserved. Serving pods leave most of their requested CPU unused, and a history rule that sizes CPU and GPU together returns 63\% of it with under 1\% violations and makes 3.7 times as much freed GPU usable, mostly on dense 8- and 16-GPU servers. A scheduler simulator shows that how pods are sized, and whether their CPU shrinks with them, matters far more than which placement policy repacks them. More investment in GPU prediction targets the wrong constraint. The path to real savings is to size GPU and CPU together, starting with CPU, which can be resized in place today.
+On clusters it has not seen, a learned right-sizing model fails to beat a per-workload history rule, and the safety margin moves savings about five times more than the model does. A fifth of reserved GPU-hours is over-reserved at a 5\% risk budget, and a six-hour fallback removes most of the remaining hourly risk. The decisive result is at the end of the Reuse Ladder: freed GPU becomes reusable when CPU is sized with it. Sized alone, GPU yields 3.8\% usable freed GPU-hours when only predicted pods shrink and 10.3\% when every serving pod's GPU is right-sized, because the CPU beside it stays reserved. Serving pods leave most of their requested CPU unused, and a history rule that sizes CPU and GPU together returns 63\% of it with under 1\% violations and raises the usable share to 37.9\%, 3.7 times as much, mostly on dense 8- and 16-GPU servers. In a scheduler simulator on held-out days, the rule raises usable whole GPUs from 20.0\% to 29.9\% of the fleet, sized CPU leaves 99\% of free whole GPUs usable, and how pods are sized, and whether their CPU shrinks with them, matters far more than which placement policy repacks them. More investment in GPU prediction targets the wrong constraint. The path to real savings is to size GPU and CPU together, starting with CPU, which can be resized in place today.
 
 \paragraph{Using R2R as an operator.}
 \begin{enumerate}
@@ -732,7 +741,7 @@ ID & Verdict & Evidence & What it means \\
 \endhead
 H1 & \textbf{Rejected} & A3 better in 4 of 10 clusters, $p = 0.81$. Short pod-hours favour A1 (0.44\% vs.\ 1.39\%). Leak-free: 21.0\% vs.\ 20.8\% at matched risk; A1 wins under peak-aware labels. & The history rule is the right baseline on unseen clusters. \\
 H2 & \textbf{Partly supported} & ROC-AUC 0.75, ECE 0.05 on seen clusters; 0.65 and 0.12 on unseen clusters. & Probabilities should not be trusted on a new cluster. \\
-H3 & \textbf{Supported} & 11.0\% to 14.3\% at pre-registered margins; about 21\% at matched risk; 12.9--14.3\% with peak-aware labels. & Over-reservation is real, but reclaimable is not reusable (H12). \\
+H3 & \textbf{Supported} & 11.0\% to 14.3\% at pre-registered margins; about 21\% at matched risk; 12.9--14.3\% with peak-aware labels. & Over-reservation is real; making it reusable needs CPU sized with GPU (H12, \cref{sec:cpu}). \\
 H4 & \textbf{Partly supported} & Accuracy roughly holds; coverage falls to 92\%; Model B's probabilities do not transfer. & Sizing transfers better than risk estimates. \\
 H5 & \textbf{Mostly not supported} & No difference in need ($-0.003$, $p = 0.75$) or accuracy with controls. Steadier need within 77 workloads only ($p = 0.004$). Model B half not run. & Server mix is not worth adding to Model A. \\
 H6 & \textbf{Not supported} & Logistic + cell: PR-AUC $+0.012$, 8 of 10, $p = 0.10$. LightGBM + cell rates: $-0.026$, 3 of 10. & Cell failure rates do not transfer. \\
@@ -741,7 +750,7 @@ H8 & \textbf{Not supported} (reframed) & Raising to the early peak cut shortfall
 H9 & \textbf{Not tested as stated} & Per-group margins freed 5--6.5 points more at deployable risk; no harm-weighted comparison was run. & Open. \\
 H10 & \textbf{Promising} & 22.6\% vs.\ 20.7\%, $p = 0.014$, about 0.11 after Holm correction. Not re-run on leak-free features. & Candidate policy; edge not established. \\
 H11 & \textbf{Supported} & A1, $k = 6$: short pod-hours 0.93\% \ra 0.18\%, 95\% of savings kept. & A fallback makes the rule safer at little cost. \\
-H12 & \textbf{Rejected} & 3.8\% usable; 30\% ignoring CPU; 1.2\% without sharing; threshold 50\%. Counts preemptible and best-effort pods as occupants; with HP pods only, 21\% of GPUs are already free and usable (\cref{sec:q6}). & CPU and residue limit realized savings; the 3.8\% is a lower bound, which also assumes 8--48 cores per new GPU. Fleet-wide with measured CPU need: 10.3\% GPU-only, 37.9\% joint (\cref{sec:cpu}). \\
+H12 & \textbf{Rejected} & 3.8\% usable; 30\% ignoring CPU; 1.2\% without sharing; threshold 50\%. Counts preemptible and best-effort pods as occupants; with HP pods only, 21\% of GPUs are already free and usable (\cref{sec:q6}). & CPU and residue limit realized savings; the 3.8\% is a lower bound, which also assumes 8--48 cores per new GPU. Fleet-wide with measured CPU need: 10.3\% GPU-only, 37.9\% joint; in the simulator on test days, usable GPUs 20.0\% \ra 29.9\% (\cref{sec:cpu}). \\
 \bottomrule
 \end{longtable}
 }
@@ -978,6 +987,6 @@ An unmerged analysis replays sizing rules recovered from the release binaries of
 \section{Reproducibility}
 \label{app:repro}
 
-The leakage-free rebuild, gate runner and peak-hour analysis are in \url{https://github.com/Tar-ive/predictive-gpu-right-sizing} under \texttt{code/}. The hourly, fallback, capacity and H5--H7 results were first reported in the project's Nov 8, 2026 progress report; their analysis code is in \texttt{phase2\_hourly\_analysis/} and runs on Snowflake. The simulator study is in \texttt{code/emulator/} (branch \texttt{emulator-snapshot-replay}), with the simulator patch, tests and summary results; it reads the public trace directly. The measured-CPU variants add \path{code/emulator/fetch_cpu_util.py} and the \texttt{-{}-only-variants} option of \texttt{build\_snapshots.py}, and the scope check of \cref{sec:reconcile} is \path{code/emulator/scope_check.py}. The joint CPU and GPU study (\cref{sec:cpu}) ran in Snowflake on tables in \texttt{ASI\_TRACE.ANALYSIS} and was first reported in the project's Nov 26, 2026 report; its SQL runbook is not yet in the repository. No trace data is included. The complete research trail, including industry comparison, business value and experiment designs, is available in \texttt{main\_research\_trail.pdf}.
+The leakage-free rebuild, gate runner and peak-hour analysis are in \url{https://github.com/Tar-ive/predictive-gpu-right-sizing} under \texttt{code/}. The hourly, fallback, capacity and H5--H7 results were first reported in the project's Nov 8, 2026 progress report; their analysis code is in \texttt{phase2\_hourly\_analysis/} and runs on Snowflake. The simulator study is in \texttt{code/emulator/} (branch \texttt{emulator-snapshot-replay}), with the simulator patch, tests and summary results; it reads the public trace directly. The measured-CPU variants add \path{code/emulator/fetch_cpu_util.py} and the \texttt{-{}-only-variants} option of \texttt{build\_snapshots.py}, the joint rule's replay reads the study's per-pod export with \texttt{-{}-joint-rule} (the export is not included), and the scope check of \cref{sec:reconcile} is \path{code/emulator/scope_check.py}. The joint CPU and GPU study (\cref{sec:cpu}) ran in Snowflake on tables in \texttt{ASI\_TRACE.ANALYSIS} and was first reported in the project's Nov 26, 2026 report; its robustness-check SQL, results, figures and final report are in \texttt{joint\_cpu\_gpu\_rightsizing/}, and the SQL for its first phases (data checks, pod profiles, the rule and the capacity replay) is still to be added. No trace data is included. The complete research trail, including industry comparison, business value and experiment designs, is available in \texttt{main\_research\_trail.pdf}.
 
 \end{document}

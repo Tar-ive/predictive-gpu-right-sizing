@@ -42,6 +42,13 @@ uv run --with pandas --with pyarrow --with pyyaml python code/emulator/build_sna
 uv run --with pandas --with pyyaml python code/emulator/run_snapshots.py $D/snaps $SIM $D/stage3_mcpu.csv --seeds 42 \
     --policies FGD --variants orig oracle oraclecpu origmcpu oraclemcpu --tags <the 24 random tags in hours.csv>
 uv run --with pandas python code/emulator/analyze.py $D/stage3_mcpu.csv $D/hours.csv code/emulator/results/stage3
+# stage 4: the joint study's deployable rule (per-pod Snowflake export, not in the repo), 11 random hours on test days
+TAGS="d174h17 d175h20 d176h03 d176h06 d177h06 d178h09 d180h00 d182h05 d182h22 d183h11 d183h22"
+uv run --with pandas --with pyarrow --with pyyaml python code/emulator/build_snapshots.py $D/hours $D/hours.csv $D/snaps \
+    --joint-rule $D/joint_rule/sim_export.parquet --only-variants jgpu jcpu joint --tags $TAGS
+uv run --with pandas --with pyyaml python code/emulator/run_snapshots.py $D/snaps $SIM $D/stage4_joint.csv --seeds 42 \
+    --policies FGD --variants orig a1 a1cpu oracle oraclecpu origmcpu oraclemcpu jgpu jcpu joint --tags $TAGS
+uv run --with pandas python code/emulator/analyze.py $D/stage4_joint.csv $D/hours.csv code/emulator/results/stage4
 uv run --with pytest --with pandas --with pyyaml --with pyarrow pytest code/emulator/tests -q
 ```
 
@@ -159,6 +166,26 @@ The measured rule cuts placed HP pods' CPU requests by 32% (proportional: 24%); 
 the limit once CPU is sized. `scope_check.py` (results/scope_check.csv) recomputes the in-place ceiling for sparse vs
 fleet-wide shrinking: A1's slices on A1-covered pods free 1.24% of capacity and 28.4% of it forms whole GPUs (the
 phase2 replay's 1.2% and 29.5%); hourly need on all HP serving GPU pods frees 28.5% and 59.5% forms whole GPUs.
+
+## Results: stage 4 (joint study's rule, FGD, 330 snapshots from the 11 random hours on test days, seed 42)
+
+The rule was built on days 158-170 (deployable on these hours). The export (216,528 pods: pod_id, cpu_request_new,
+gpu_request_sim = rule GPU with totals above 1 rounded up to whole GPUs) covers 98.2% of HP online-inference GPU pods in
+these hours; GPU requests match the trace exactly, CPU requests for 99.4-99.9%. Pods missing from it keep their requests,
+as do 325 whole-GPU pods whose history gives 0 GPU.
+
+| Variant | Whole free GPUs | Usable (8 cores) | Gain (points, cluster CI) |
+|---|---|---|---|
+| orig | 21.10% | 19.98% | -- |
+| a1 / a1cpu | 22.09 / 22.13% | 20.88 / 21.01% | +0.90 / +1.03 |
+| jcpu (rule, CPU only) | 21.16% | 21.08% | +1.11 (0.17–1.58) |
+| jgpu (rule, GPU only) | 29.40% | 26.39% | +6.42 (5.32–13.10) |
+| joint (rule, CPU + GPU) | 30.07% | 29.86% | +9.88 (6.69–21.02) |
+| oracle | 36.86% | 29.39% | +9.41 (8.10–19.65) |
+| oraclecpu / oraclemcpu | 38.67 / 38.77% | 38.25 / 38.49% | +18.27 / +18.52 |
+
+The deployable joint rule is 1.5x GPU-only and slightly above the GPU-only ceiling. In da8d, jgpu lowers usable capacity
+(19.08% to 18.52%) while joint raises it to 41.30%.
 
 ## Methodology audit (2026-11-13)
 

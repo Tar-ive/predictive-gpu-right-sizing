@@ -1,6 +1,6 @@
 # Theme: GPU sharing, fractional allocation, fragmentation-aware placement, multi-resource allocation, capacity harvesting
 
-Annotated bibliography for "Reclaimable Is Not Reusable: Evaluating GPU Right-Sizing Under Cluster Shift".
+Annotated bibliography for "Making Reclaimed GPU Capacity Reusable: Joint CPU--GPU Right-Sizing Under Cluster Shift".
 Compiled 2026-11-21. Every number below was read from the opened page or PDF (abstract or body text). Anything not read directly is marked UNVERIFIED.
 
 Organization: (A) fragmentation-aware placement and the ASI context; (B) GPU sharing mechanisms (temporal/spatial/MIG); (C) multi-resource fairness and packing; (D) CPU-aware DL scheduling; (E) harvesting idle reserved capacity; (F) briefer supporting sources.

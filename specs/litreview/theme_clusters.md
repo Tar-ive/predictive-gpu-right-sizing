@@ -1,6 +1,6 @@
 # Theme: Characterization studies of production GPU clusters
 
-Annotated bibliography for "Reclaimable Is Not Reusable: Evaluating GPU Right-Sizing Under Cluster Shift".
+Annotated bibliography for "Making Reclaimed GPU Capacity Reusable: Joint CPU--GPU Right-Sizing Under Cluster Shift".
 
 How this was verified: every number below was read from the paper's full text (PDF downloaded from the URL listed and extracted with `pdftotext`) or from the official abstract page. A claim is marked UNVERIFIED wherever that was not possible. Existing refs.bib keys are reused where they match. BibTeX is given only for new keys.
 

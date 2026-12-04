@@ -1,6 +1,6 @@
 # Theme: Workload/Resource Prediction, Right-Sizing and Autoscaling
 
-Annotated bibliography for "Reclaimable Is Not Reusable: Evaluating GPU Right-Sizing Under Cluster Shift".
+Annotated bibliography for "Making Reclaimed GPU Capacity Reusable: Joint CPU--GPU Right-Sizing Under Cluster Shift".
 Every number below was read on the page/PDF listed under "URL opened". Items marked UNVERIFIED could not be confirmed from a primary page.
 
 ---

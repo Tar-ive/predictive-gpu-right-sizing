@@ -11,3 +11,7 @@ __pycache__/
 *.parquet
 build/
 code/scheduler_replay/re/gofuncs/gofuncs
+
+# local agent config (kept on disk, not in the repo)
+.claude/
+.codex/

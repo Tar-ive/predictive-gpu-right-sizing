@@ -117,3 +117,15 @@ def test_cpu_rule():
     # no reading keeps 8; 2 x 0.5 x 1.2 = 1.2 -> 1.5 (above the 0.5 floor, below the request)
     assert out.tolist() == [2.0, 16.0, 16.0, 2.0, 8.0, 1.5]
     assert (out <= req).all()
+
+
+def test_joint_sizes():
+    J = pd.DataFrame({"pod_id": ["a", "b", "c", "e"], "cpu_request_new": [2.0, 20.0, 1.5, 3.0],
+                      "gpu_request_sim": [0.5, 2.0, 0.0, 0.0]}).set_index("pod_id")
+    pod = np.array(["a", "b", "c", "d", "e"])
+    g, c, g_ok, c_ok = bs.joint_sizes(pod, [1.0, 8.0, 1.0, 1.0, 0.0], [16.0, 16.0, 8.0, 8.0, 4.0], J)
+    # a: both applied; b: CPU capped at the request; c: a GPU pod given no GPU keeps its GPU, CPU applied;
+    # d: not in the export keeps both; e: CPU-only pod stays CPU-only, CPU applied
+    assert g.tolist() == [0.5, 2.0, 1.0, 1.0, 0.0]
+    assert c.tolist() == [2.0, 16.0, 1.5, 8.0, 3.0]
+    assert g_ok.tolist() == [True, True, False, False, True] and c_ok.tolist() == [True, True, True, False, True]
